@@ -20,7 +20,7 @@
 // 1. ZONA KONFIGURASI UTAMA
 // ========================================================================
 
-#define APP_VERSION         "3.11"               // Versi Firmware ESP32 WiFi
+#define APP_VERSION         "3.12"               // Versi Firmware ESP32 WiFi
 #define GITHUB_USER         "cloudrisenx"       // Username GitHub
 #define GITHUB_REPO         "wanaraseta_gate"   // Nama Repository
 
@@ -114,6 +114,10 @@ unsigned long relay2ActiveTime = 0;
 bool isRelay2Active = false;
 bool pendingRfidReinit = false;
 unsigned long pendingRfidReinitTime = 0;
+
+// Pulse kedua untuk tiket anak-anak (kids)
+bool pendingKidsTrigger = false;
+unsigned long kidsTriggerTime = 0;
 
 // Status & Timer LED RFID
 unsigned long rfidLedActiveTime = 0;
@@ -1516,6 +1520,13 @@ void handleGate() {
     pendingRfidReinit = true;
     pendingRfidReinitTime = millis();
   }
+
+  // Pulse kedua untuk tiket kids — tembak 10 detik setelah pulse pertama
+  if (pendingKidsTrigger && (millis() - kidsTriggerTime >= 10000)) {
+    pendingKidsTrigger = false;
+    triggerRelay(1);
+    Serial.println("[GATE] Kids Dual Trigger: Gerbang Dibuka Kembali Setelah 10 Detik");
+  }
 }
 
 // ========================================================================
@@ -1543,12 +1554,18 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   if (topicStr == resTopic) {
     String status = doc["status"];
     if (status == "valid") {
-      Serial.println("[AKSES] Valid! Pesan: " + doc["message"].as<String>());
+      String ticketType = doc["ticket_type"] | "";
+      Serial.println("[AKSES] Valid! Pesan: " + doc["message"].as<String>() + " | Tipe: " + ticketType);
       triggerRelay(1);
+      if (ticketType == "kids") {
+        pendingKidsTrigger = true;
+        kidsTriggerTime = millis();
+        Serial.println("[GATE] Kids: jadwalkan pulse kedua relay 1");
+      }
     } else if (status == "invalid") {
       Serial.println("[AKSES] Ditolak! Alasan: " + doc["message"].as<String>());
     }
-  } 
+  }
   else if (topicStr == cmdTopic) {
     String cmd = doc["command"];
     if (cmd == "open_gate") {
