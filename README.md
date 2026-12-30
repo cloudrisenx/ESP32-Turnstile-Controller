@@ -323,9 +323,9 @@ Installed devices download updates from `wanaraseta_gate/<firmware>/version.txt`
 
 ### POS and admin system
 
-A point-of-sale system that works with this controller exists, but it is not part of this repository. The separate admin panel covers members, guests, top-ups and scan logs.
+A point-of-sale system that works with this controller exists, but its repository is private. Its admin panel covers members, guests, top-ups and scan logs.
 
-For information, contact RisenX at <https://risenx.my.id> or on Instagram at <https://www.instagram.com/risenx__/>.
+If you are interested in it, contact RisenX at <https://risenx.my.id> or on Instagram at <https://www.instagram.com/risenx__/>.
 
 ## License
 
