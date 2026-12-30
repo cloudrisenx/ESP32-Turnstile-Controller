@@ -18,7 +18,7 @@
 
 #define APP_VERSION         "1.1"               // Ganti angka ini setiap ada fitur baru!
 #define GITHUB_USER         "cloudrisenx"       // Username GitHub kamu
-#define GITHUB_REPO         "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
+#define GITHUB_REPO         "ESP32-Turnstile-Controller"
 
 // Konfigurasi Hostpot Bawaan ESP32 (Saat pertama kali nyala / gagal konek)
 #define DEFAULT_AP_SSID     "Wanara_Gate_Setup" 

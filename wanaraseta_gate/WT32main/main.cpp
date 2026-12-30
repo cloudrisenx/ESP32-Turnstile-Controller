@@ -23,7 +23,7 @@
 
 #define APP_VERSION "3.12"             // Versi Firmware
 #define GITHUB_USER "cloudrisenx"     // Username GitHub
-#define GITHUB_REPO "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
+#define GITHUB_REPO "ESP32-Turnstile-Controller"
 
 #define RELAY1_PIN 2     // Relay 1 (Gate In) / Built-in LED
 #define RELAY2_PIN 5     // Relay 2 (Gate Out / Alarm)

@@ -92,8 +92,8 @@ On the WT32-ETH01 the LAN8720 Ethernet chip uses GPIO 23 (MDC), GPIO 18 (MDIO), 
 You need [PlatformIO](https://platformio.org/), either the VS Code extension or the command line tool.
 
 ```bash
-git clone https://github.com/cloudrisenx/wanaraseta_gate.git esp32-turnstile-controller
-cd esp32-turnstile-controller/wanaraseta_gate
+git clone https://github.com/cloudrisenx/ESP32-Turnstile-Controller.git
+cd ESP32-Turnstile-Controller/wanaraseta_gate
 cp include/secrets.example.h include/secrets.h
 ```
 
@@ -190,9 +190,11 @@ Do not publish results or commands as retained messages. The broker would delive
 The dashboard compares the version in the firmware with `version.txt` in the selected folder on GitHub:
 
 ```text
-https://raw.githubusercontent.com/cloudrisenx/wanaraseta_gate/main/wanaraseta_gate/<folder>/version.txt
-https://raw.githubusercontent.com/cloudrisenx/wanaraseta_gate/main/wanaraseta_gate/<folder>/firmware.bin
+https://raw.githubusercontent.com/cloudrisenx/ESP32-Turnstile-Controller/main/wanaraseta_gate/<folder>/version.txt
+https://raw.githubusercontent.com/cloudrisenx/ESP32-Turnstile-Controller/main/wanaraseta_gate/<folder>/firmware.bin
 ```
+
+Firmware 3.12 and older uses the former repository name, `wanaraseta_gate`, in these addresses. GitHub still serves them, as long as no new repository takes that name.
 
 If the two versions differ, in either direction, the device installs `firmware.bin`. ESP32main and WT32main check only when someone starts the check from the dashboard. A `.bin` file can also be uploaded there.
 

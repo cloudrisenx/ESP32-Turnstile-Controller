@@ -23,7 +23,7 @@
 
 #define APP_VERSION         "3.12"               // Versi Firmware ESP32 WiFi
 #define GITHUB_USER         "cloudrisenx"       // Username GitHub
-#define GITHUB_REPO         "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
+#define GITHUB_REPO         "ESP32-Turnstile-Controller"
 
 #define DEFAULT_AP_SSID     "Wanara_Gate_Setup" 
 
