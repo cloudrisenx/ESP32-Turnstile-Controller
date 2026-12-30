@@ -5,6 +5,7 @@
 #include <HTTPUpdate.h>
 #include <WiFiClientSecure.h>
 #include <Preferences.h>
+#include "secrets.h" // See include/secrets.example.h
 
 // ========================================================================
 // 1. ZONA KONFIGURASI UTAMA (EDIT PENGATURAN HANYA DI BAGIAN INI)
@@ -12,11 +13,10 @@
 
 #define APP_VERSION         "1.0"               // Ganti angka ini setiap ada fitur baru!
 #define GITHUB_USER         "cloudrisenx"       // Username GitHub kamu
-#define GITHUB_REPO         "wanaraseta_gate"   // Nama Repository kamu
+#define GITHUB_REPO         "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
 
 // Konfigurasi Hostpot Bawaan ESP32 (Saat pertama kali nyala / gagal konek)
 #define DEFAULT_AP_SSID     "Wanara_Gate_Setup" 
-#define DEFAULT_AP_PASSWORD "griyapersada"      
 
 // Interval otomatis cek update ke GitHub (dalam milidetik, 7.200.000 = 2 Jam)
 #define UPDATE_INTERVAL_MS  7200000             
@@ -98,7 +98,7 @@ void handleRoot() {
   </head>
   <body>
     <div class='box'>
-      <h2>Wanara Seta - Gate Portal</h2>
+      <h2>ESP32 Turnstile Controller</h2>
       <div class='info-text'>
         <p>Versi Firmware : <strong style='color:#fff;'>{{VERSION}}</strong></p>
         <p>Jalur Update   : <strong style='color:#fff;'>{{BRANCH}}</strong></p>

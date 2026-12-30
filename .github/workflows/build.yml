@@ -1,0 +1,29 @@
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [ESP32main, WT32main, ESP32_test, WT32_test, src_mainOTA]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install platformio
+      - run: cp include/secrets.example.h include/secrets.h
+        working-directory: wanaraseta_gate
+      - run: pio run
+        working-directory: wanaraseta_gate
+        env:
+          PLATFORMIO_SRC_DIR: ${{ matrix.firmware }}

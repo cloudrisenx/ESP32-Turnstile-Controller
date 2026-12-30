@@ -6,6 +6,7 @@
 #include <WiFiClientSecure.h>
 #include <esp_task_wdt.h> // Untuk Task Watchdog Timer
 #include <Preferences.h>
+#include "secrets.h" // See include/secrets.example.h
 #include <SPI.h>
 #include <MFRC522.h>
 #include <PubSubClient.h>
@@ -17,11 +18,10 @@
 
 #define APP_VERSION         "1.1"               // Ganti angka ini setiap ada fitur baru!
 #define GITHUB_USER         "cloudrisenx"       // Username GitHub kamu
-#define GITHUB_REPO         "wanaraseta_gate"   // Nama Repository kamu
+#define GITHUB_REPO         "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
 
 // Konfigurasi Hostpot Bawaan ESP32 (Saat pertama kali nyala / gagal konek)
 #define DEFAULT_AP_SSID     "Wanara_Gate_Setup" 
-#define DEFAULT_AP_PASSWORD "griyapersada"      
 
 // Interval otomatis cek update ke GitHub (dalam milidetik, 7.200.000 = 2 Jam)
 #define UPDATE_INTERVAL_MS  7200000             
@@ -57,7 +57,7 @@
 String mqtt_server     = "127.0.0.1";
 int    mqtt_port       = 1883;
 String mqtt_user       = "gate_esp32_01";
-String mqtt_pass       = "11223344";
+String mqtt_pass       = DEFAULT_MQTT_PASS;
 String mqtt_client_id  = "gate_esp32_01";
 
 // ========================================================================
@@ -88,8 +88,8 @@ void cekUpdateGitHub(bool fromWeb = false) {
   String folderPath = folderAktif;
 
   // Rakit URL secara dinamis berdasarkan konfigurasi di atas
-  String urlVersi = String("https://raw.githubusercontent.com/") + GITHUB_USER + "/" + GITHUB_REPO + "/main/" + folderPath + "/version.txt";
-  String urlFirmware = String("https://raw.githubusercontent.com/") + GITHUB_USER + "/" + GITHUB_REPO + "/main/" + folderPath + "/firmware.bin";
+  String urlVersi = String("https://raw.githubusercontent.com/") + GITHUB_USER + "/" + GITHUB_REPO + "/main/wanaraseta_gate/" + folderPath + "/version.txt";
+  String urlFirmware = String("https://raw.githubusercontent.com/") + GITHUB_USER + "/" + GITHUB_REPO + "/main/wanaraseta_gate/" + folderPath + "/firmware.bin";
 
   WiFiClientSecure client;
   client.setInsecure(); // Bebas SSL
@@ -168,7 +168,7 @@ void handleRoot() {
   </head>
   <body>
     <div class='box'>
-      <h2>Wanara Seta - Gate Portal</h2>
+      <h2>ESP32 Turnstile Controller</h2>
       <div class='info-text'>
         <p>Versi Firmware : <strong style='color:#fff;'>{{VERSION}}</strong></p>
         <p>Target Mesin   : <strong style='color:#fff;'>{{FOLDER}}</strong></p>
@@ -190,7 +190,7 @@ void handleRoot() {
       <hr>
       <h3>Pengaturan MQTT Broker</h3>
       <form action='/save_mqtt' method='POST'>
-        <input type='text' name='mqtt_server' placeholder='IP Server (contoh: 192.168.4.50)' value='{{MQTT_SERVER}}' required>
+        <input type='text' name='mqtt_server' placeholder='IP Server (contoh: 192.168.1.50)' value='{{MQTT_SERVER}}' required>
         <input type='number' name='mqtt_port' placeholder='Port (contoh: 1883)' value='{{MQTT_PORT}}' required>
         <input type='text' name='mqtt_user' placeholder='Username MQTT' value='{{MQTT_USER}}' required>
         <input type='password' name='mqtt_pass' placeholder='Password MQTT' value='{{MQTT_PASS}}'>
@@ -570,7 +570,7 @@ void loop() {
       Serial.println("[RFID] Kartu Terdeteksi! UID: " + rfidUid);
 
       // Cek apakah ini Kartu Master Hardcode (Bypass akses offline)
-      if (rfidUid == "A166C820") {
+      if (rfidUid == DEFAULT_RFID_MASTER) {
         Serial.println("[MASTER] Kartu Master dikenali! Buka gerbang langsung tanpa MQTT.");
         openGate();
         mfrc522.PICC_HaltA();

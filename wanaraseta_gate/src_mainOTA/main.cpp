@@ -6,6 +6,7 @@
 #include <WiFiClientSecure.h>
 #include <esp_task_wdt.h> // Untuk Task Watchdog Timer
 #include <Preferences.h>
+#include "secrets.h" // See include/secrets.example.h
 
 // ========================================================================
 // 1. ZONA KONFIGURASI UTAMA (EDIT PENGATURAN HANYA DI BAGIAN INI)
@@ -13,15 +14,10 @@
 
 #define APP_VERSION         "1.0"               // Ganti angka ini setiap ada fitur baru!
 #define GITHUB_USER         "cloudrisenx"       // Username GitHub kamu
-#define GITHUB_REPO         "wanaraseta_gate"   // Nama Repository kamu
+#define GITHUB_REPO         "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
 
 // Konfigurasi Hostpot Bawaan ESP32 (Saat pertama kali nyala / gagal konek)
 #define DEFAULT_AP_SSID     "Wanara_Gate_Setup" 
-#define DEFAULT_AP_PASSWORD "griyapersada"      
-
-// Interval otomatis cek update ke GitHub (dalam milidetik, 7.200.000 = 2 Jam)
-// (Catatan: Untuk firmware installer ini, sebaiknya dinonaktifkan cek otomatisnya. Lihat di setup())
-#define UPDATE_INTERVAL_MS  7200000             
 
 // Watchdog Timer configuration
 #define WDT_TIMEOUT_SECONDS 5  // Dibuat lebih waspada: Jika loop() nge-hang > 5 detik, ESP akan restart
@@ -50,7 +46,7 @@ void cekUpdateGitHub(bool fromWeb = false) {
   String folderPath = folderAktif;
 
   // Rakit URL secara dinamis berdasarkan konfigurasi di atas
-  String urlFirmware = String("https://raw.githubusercontent.com/") + GITHUB_USER + "/" + GITHUB_REPO + "/main/" + folderPath + "/firmware.bin";
+  String urlFirmware = String("https://raw.githubusercontent.com/") + GITHUB_USER + "/" + GITHUB_REPO + "/main/wanaraseta_gate/" + folderPath + "/firmware.bin";
 
   WiFiClientSecure client;
   client.setInsecure(); // Bebas SSL
@@ -101,7 +97,7 @@ void handleRoot() {
   </head>
   <body>
     <div class='box'>
-      <h2>Wanara Seta - Gate Portal</h2>
+      <h2>ESP32 Turnstile Controller</h2>
       <div class='info-text'>
         <p>Versi Firmware : <strong style='color:#fff;'>{{VERSION}}</strong></p>
         <p>Target Mesin   : <strong style='color:#fff;'>{{FOLDER}}</strong></p>
@@ -233,13 +229,6 @@ void loop() {
 
   // Beri makan Task Watchdog Timer agar tidak reset
   esp_task_wdt_reset();
-
-  // Timer: Otomatis cek update setiap beberapa jam (Sesuai konstanta UPDATE_INTERVAL_MS)
-  static unsigned long lastCheck = 0;
-  if (millis() - lastCheck > UPDATE_INTERVAL_MS) { 
-    cekUpdateGitHub();
-    lastCheck = millis();
-  }
 
   // ---------------------------------------------------------
   // MASUKKAN LOGIKA RFID, KONTROL GERBANG & EMQX DI SINI

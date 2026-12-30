@@ -1,358 +1,237 @@
-# Wanara Seta Smart Gate — Panduan Komplit Setup Ekosistem
+# ESP32 Turnstile Controller
 
-Dokumen ini menjelaskan arsitektur sistem, alur komunikasi data, dan panduan lengkap langkah-demi-langkah untuk melakukan setup seluruh komponen pada ekosistem **Wanara Seta Smart Gate**.
+PlatformIO firmware for an ESP32 board that controls a turnstile or gate. It reads RFID cards and barcodes, sends each scan to a server over MQTT, and pulses a relay when the server accepts the scan. Settings and firmware updates are handled from a web dashboard on the device.
 
-Ekosistem ini terdiri dari 4 komponen utama yang saling terintegrasi secara real-time:
-1. **EMQX MQTT Broker**: Hub komunikasi real-time dan HTTP Webhook router.
-2. **Flask Admin Central (`Main/`)**: Server backend utama, pengolah REST API scan, database PostgreSQL, dan panel administrator (Manage Gates, Members, Guests, Log Scan, Top Up).
-3. **Next.js Kiosk UI (`kioks_web/`)**: Layar tampilan TV Kios pintar (Slideshow media gambar/video, audio pengiring, dan popup notifikasi scan real-time) serta server admin lokalnya.
-4. **ESP32/WT32 Firmware (`wanaraseta_gate/`)**: Program mikrokontroler pintu gerbang berbasis PlatformIO dengan sensor RFID MFRC522, simulator relay gerbang, konektivitas WiFiManager, dan auto-update via GitHub OTA.
+The server decides who gets in. This repository contains the device firmware only. The admin server and the kiosk display that the project is used with are separate and are not in this repository.
 
----
+The dashboard, serial log and most code comments are in Indonesian.
 
-## 1. Arsitektur & Pemetaan Port
+## Features
 
-Berikut adalah peta distribusi port dan database untuk masing-masing service di lingkungan pengembangan lokal:
+- RFID card reading with an MFRC522, including automatic recovery when the reader stops responding
+- Barcode or QR scanner on UART2
+- Two relay outputs with a 200 ms pulse
+- Master card that opens the gate without asking the server
+- Second relay pulse after 10 seconds for results marked `"ticket_type": "kids"`
+- WiFi with a setup portal (ESP32), or Ethernet with a fallback access point (WT32-ETH01)
+- Buzzer with selectable tones (WT32-ETH01)
+- Web dashboard for status, relay test, MQTT settings and firmware updates
+- Firmware update from this GitHub repository or by uploading a `.bin` file
+- Watchdog that restarts the board when the main loop stops
 
-| Service / Komponen | Port | Database | Keterangan |
-| :--- | :--- | :--- | :--- |
-| **EMQX Broker (TCP)** | `1883` | - | Digunakan oleh Flask Backend & ESP32 |
-| **EMQX Broker (WebSockets)** | `8083` | - | Digunakan oleh Next.js Kios di browser |
-| **EMQX Admin Dashboard** | `18083` | Built-in | Dashboard pengaturan EMQX |
-| **Flask Admin Central (`Main/`)** | `5001` | PostgreSQL (`wanara_gate_db`) | Server API, CRUD panel, & Logika Top Up |
-| **Next.js Kiosk UI (`kioks_web/`)** | `3000` | Local Storage | Layar TV Kios (Slideshow & Popup) |
-| **Kiosk Admin Backend** | `5000` | SQLite (`kiosk.db`) | Panel edit TV Kios (Upload file & slideshow) |
-| **ESP32 Local Dashboard** | `80` | Preferences Flash | Halaman ganti target mesin & trigger OTA manual |
+## Repository layout
 
----
+| Path | Content |
+| :--- | :--- |
+| `wanaraseta_gate/ESP32main/` | Firmware for a 38-pin ESP32 development board (WiFi) |
+| `wanaraseta_gate/WT32main/` | Firmware for the WT32-ETH01 (Ethernet) |
+| `wanaraseta_gate/src_mainOTA/` | Installer that downloads one of the other firmwares |
+| `wanaraseta_gate/ESP32_test/` | Barcode scanner test. WiFi, MQTT and RFID are compiled out |
+| `wanaraseta_gate/WT32_test/` | Early WiFi and OTA test |
+| `wanaraseta_gate/include/secrets.example.h` | Template for local credentials |
 
-## 2. Alur Kerja Komunikasi (Cara Kerja)
+Installed devices download updates from `wanaraseta_gate/<firmware>/version.txt` and `firmware.bin` on the `main` branch. Do not rename or move these files or folders. The folder name `wanaraseta_gate` and the access point name `Wanara_Gate_Setup` are older names kept so that installed devices keep working.
 
-Sistem ini menggabungkan protokol **MQTT (Asinkron & Real-time)** untuk komunikasi perangkat keras, dengan **HTTP REST API (Sinkron)** untuk pemrosesan webhook backend.
-
-Berikut adalah diagram urutan alur komunikasi saat kartu RFID ditempelkan pada mesin gate reader:
+## How it works
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant ESP as ESP32 Gate Reader
-    participant EMQX as EMQX MQTT Broker (127.0.0.1 / 192.168.4.50)
-    participant Flask as Flask Central Backend (Port 5001)
-    participant DB as PostgreSQL (wanara_gate_db)
-    participant Kiosk as Kiosk TV Screen (Port 3000)
+    participant Card as Card or barcode
+    participant Device as ESP32 controller
+    participant Broker as MQTT broker
+    participant Server as Admin server (separate)
+    participant Gate as Turnstile
 
-    ESP->>EMQX: 1. Tempel Kartu: Publish RFID Scan ke "gate/gate_esp32_01/scan/in"<br/>Payload: {"rfid": "C36E09AC", "device_id": "gate_esp32_01"}
-    Note over EMQX: 2. Rule Webhook Data Integration Aktif
-    EMQX->>Flask: 3. Forward HTTP POST ke "/api/gate/scan"<br/>Payload: {"rfid": "C36E09AC", "device_id": "gate_esp32_01"}
-    
-    rect rgb(20, 30, 40)
-        Note over Flask: 4. Validasi Perangkat (Device ID aktif)<br/>5. Cek & Auto-claim Saldo Tunda (Pending Top Up)<br/>6. Validasi Kartu (Masa berlaku & Saldo)
-        Flask->>DB: Query info Device, Member & Pending Top Up
-        DB-->>Flask: Kembalikan status data & lakukan debit saldo atomik
-        Note over Flask: 7. Catat transaksi di tabel GateLog (Granted/Denied)
-        Flask->>DB: Simpan log transaksi
+    Card->>Device: Scan
+    alt Master card
+        Device->>Gate: Pulse relay 1
+    else Any other scan
+        Device->>Broker: Publish gate/CLIENT_ID/scan/in
+        Broker->>Server: Deliver scan
+        Server->>Broker: Publish gate/CLIENT_ID/result
+        Broker->>Device: Deliver result
+        alt status is valid
+            Device->>Gate: Pulse relay 1
+        else status is invalid
+            Note over Device: Relay stays off
+        end
     end
-    
-    Flask->>EMQX: 8. Publish Keputusan Akses ke "gate/gate_esp32_01/result"<br/>Payload: {"status": "valid", "message": "Access granted", "log_id": 1}
-    Flask-->>EMQX: 9. Kembalikan Respon HTTP 200 {"status": "ok"}<br/>(Menyelesaikan Webhook)
-    EMQX->>ESP: 10. Forward Respon Otorisasi Akses ke Topic Response
-    EMQX->>Kiosk: 11. Broadcast status notifikasi ke Topic Kios TV<br/>(e.g. "gate/lobby/result" untuk pop-up hijau/merah)
-    
-    Note over ESP: 12. Jika "granted": Aktifkan Relay Pintu (LED menyala 3 detik)<br/>Jika "denied": Bunyikan Alarm Buzzer
-    Note over Kiosk: 13. Tampilkan Glassmorphism Pop-up (Valid/Invalid) selama 4 detik
 ```
 
----
+If the broker is not connected, the scan is dropped. It is not stored or sent later.
 
-## 3. Langkah Setup Detail
+## Hardware
 
-### LANGKAH A: Setup EMQX MQTT Broker
+- A 38-pin ESP32 development board, or a WT32-ETH01
+- MFRC522 RFID reader. Power it from 3.3 V, not 5 V
+- Active-low relay module, one or two channels
+- Optional: UART barcode scanner at 9600 baud, 8N1. It must send a carriage return after each code
+- Optional: LED (ESP32) or passive buzzer (WT32-ETH01)
 
-PC / Server lokal bertindak sebagai broker MQTT. Gunakan EMQX native (Windows/Ubuntu) untuk menangani WebSockets secara langsung.
+### Wiring
 
-1. **Jalankan EMQX**:
-   * **Windows**: Unduh EMQX versi `.zip`, ekstrak ke `C:\emqx`, jalankan Powershell sebagai Administrator dan eksekusi:
-     ```powershell
-     C:\emqx\bin\emqx start
-     ```
-   * **Ubuntu**:
-     ```bash
-     curl -s https://assets.emqx.com/scripts/install-emqx-deb.sh | sudo bash
-     sudo apt-get install emqx
-     sudo systemctl start emqx
-     sudo systemctl enable emqx
-     ```
-2. **Setup Kredensial Koneksi (Otentikasi)**:
-   * Buka browser dan arahkan ke dashboard EMQX: `http://localhost:18083` (Default user: `admin` | pass: `public`).
-   * Buka menu **Access Control** -> **Authentication**.
-   * Klik **+ Create** -> Pilih **Password-Based** -> **Built-in Database** -> Klik **Create**.
-   * Klik tombol **Users** pada baris tersebut, lalu tambahkan kredensial untuk perangkat keras gerbang dan backend:
-     * **Username:** `gate_esp32_01` | **Password:** `11223344` (Sesuaikan dengan setting di `main.cpp` ESP32)
-     * **Username:** `backend_flask` | **Password:** `11223344` (Sesuaikan dengan setting MQTT Flask)
-     * **Username:** `kiosk_nextjs` | **Password:** `sandi_next` (Untuk WebSockets Next.js Kios)
-3. **Setup Webhook Data Integration (EMQX ke Flask)**:
-   * Pada Dashboard EMQX, masuk ke menu **Integration** -> **Data Bridge**.
-   * Klik **+ Create**, lalu pilih **HTTP Server**.
-   * Isi pengaturan:
-     * **Bridge Name:** `Webhook_ke_Flask`
-     * **Method:** `POST`
-     * **URL:** `http://localhost:5001/api/gate/scan` *(Sesuaikan IP/Port jika Flask berjalan di mesin berbeda)*
-     * **Body:** `${payload}` *(Meneruskan isi payload JSON mentah)*
-     * Klik **Create**.
-   * Sistem akan menawarkan pembuatan **Rule**, klik **Create Rule**.
-   * Pada kolom SQL Rule, masukkan:
-     ```sql
-     SELECT payload FROM "gate/+/scan/in"
-     ```
-     *(Atau jika menggunakan payload ter-parsing: `SELECT payload.rfid as rfid, payload.device_id as device_id FROM "gate/+/scan/in"`)*
-   * Klik **Save**.
-
----
-
-### LANGKAH B: Setup Flask Admin Central (`Main/`)
-
-Bagian ini mengelola otorisasi scan, sisa saldo member, pendaftaran tamu, dan data transaksi gerbang.
-
-1. **Prasyarat**:
-   * Pastikan Python 3.12+ dan PostgreSQL sudah terinstall di PC Anda.
-   * Buat database baru di PostgreSQL bernama `wanara_gate_db`.
-2. **Instalasi Dependensi**:
-   * Buka terminal di folder `Main/`:
-     ```bash
-     cd Main
-     python -m venv venv
-     # Aktifkan virtual environment
-     # Di Windows (Powershell):
-     .\venv\Scripts\Activate.ps1
-     # Di Linux/macOS:
-     source venv/bin/activate
-     
-     pip install -r requirements.txt
-     ```
-3. **Konfigurasi Database**:
-   * Secara default, koneksi diatur di `run.py` menggunakan PostgreSQL:
-     ```python
-     "postgresql://wanara_admin:password_kuat_123@localhost:5432/wanara_gate_db"
-     ```
-   * Anda bisa meng-override setting ini menggunakan environment variable:
-     ```bash
-     $env:DATABASE_URL="postgresql://username:password@localhost:5432/wanara_gate_db"
-     ```
-4. **Migrasi Database & Seed Data**:
-   * Jalankan script migrasi awal untuk membuat tabel dan men-seed user Administrator superadmin (`admin` / `admin123`):
-     ```bash
-     python -c "from run import create_app; from models import db; app=create_app(); app.app_context().push(); db.create_all()"
-     ```
-5. **Menjalankan Server**:
-     ```bash
-     python run.py
-     ```
-   * Server admin akan berjalan secara lokal di `http://localhost:5001`.
-6. **Menjalankan Pengujian (TDD Unit Tests)**:
-   * Eksekusi seluruh 31 test case suite dengan:
-     ```bash
-     python -m unittest discover -s tests
-     ```
-
----
-
-### LANGKAH C: Setup Next.js Kiosk UI (`kioks_web/`)
-
-Bagian ini menampilkan slideshow media promosi/informasi yang diselingi popup RFID scan secara real-time.
-
-1. **Setup & Jalankan Local Kiosk Admin Backend (Port 5000)**:
-   * Buka terminal di folder `kioks_web/admin-server/`:
-     ```bash
-     cd kioks_web/admin-server
-     pip install -r requirements.txt
-     python app.py
-     ```
-   * Server admin lokal akan berjalan di `http://localhost:5000` (Menggunakan SQLite `instance/kiosk.db` untuk menyimpan konfigurasi media & TV ID).
-   * **Kredensial Login:** `admin` | `admin123`.
-2. **Setup & Jalankan Next.js Frontend (Port 3000)**:
-   * Buka terminal baru di root folder `kioks_web/`:
-     ```bash
-     cd kioks_web
-     npm install
-     npm run dev
-     ```
-   * Tampilan Kiosk UI berjalan secara lokal di `http://localhost:3000`.
-3. **Koneksi TV ID & Konfigurasi Slideshow**:
-   * Masuk ke dashboard admin lokal (`http://localhost:5000/login`).
-   * Daftarkan TV baru (contoh: TV ID = `TV-LOBBY`, MQTT Topic = `gate/lobby/result`).
-   * Edit TV tersebut, unggah beberapa file gambar/video (MP4/WebM), dan file audio background opsional.
-   * Hubungkan browser Kios dengan membuka URL sekali saja menggunakan query parameter:
-     `http://localhost:3000?tv_id=TV-LOBBY`
-     *(Sistem otomatis menyimpan TV ID ke `localStorage` perangkat dan membersihkan URL)*.
-   * Kios akan secara otomatis terhubung ke MQTT Broker EMQX dan memulai putaran slideshow.
-
----
-
-### LANGKAH D: Setup ESP32/WT32 Firmware (`wanaraseta_gate/`)
-
-Mikrokontroler ESP32 membaca kartu RFID, mengirim data scan ke EMQX, dan menggerakkan simulator relay pintu.
-
-1. **Buka Project di PlatformIO**:
-   * Instal extension **PlatformIO IDE** pada VS Code.
-   * Buka folder `wanaraseta_gate/` sebagai workspace PlatformIO.
-2. **Pilih Target Firmware**:
-   * Buka file `platformio.ini`.
-   * Pada baris pemilih folder `src_dir`, hapus tanda titik koma (uncomment) pada target yang diinginkan dan comment yang lain:
-     ```ini
-     [platformio]
-     ; Pilih folder program aktif
-     src_dir = ESP32main
-     ; src_dir = ESP32_test
-     ; src_dir = WT32main
-     ; src_dir = WT32_test
-     ```
-3. **Konfigurasi Pin Hardware (di `src_dir/main.cpp`)**:
-   * Pin sudah dikonfigurasi per-target. Pastikan sesuai dengan skema hardware Anda:
-     * **ESP32main**: Relay1=GPIO2, Relay2=GPIO27, RFID SS=GPIO5, Barcode RX=GPIO16
-     * **WT32main**: Relay1=GPIO2, Relay2=GPIO5, Buzzer=GPIO33, RFID SS=GPIO12, Barcode RX=GPIO39
-     * Durasi pulse relay saat ini: **200 ms** (`GATE_OPEN_MS`)
-     * WDT timeout: **5 detik** (`WDT_TIMEOUT_SECONDS`)
-4. **Compile & Upload**:
-   * Hubungkan ESP32 ke PC via USB.
-   * Jalankan perintah **Build** kemudian **Upload** pada task bar PlatformIO.
-5. **Setup Koneksi WiFi (WiFiManager) — ESP32main**:
-   * Saat ESP32 pertama kali dinyalakan (atau gagal terhubung ke WiFi terdaftar), ia akan memancarkan hotspot sendiri.
-   * Hubungkan HP/Laptop Anda ke WiFi Hotspot: **`Wanara_Gate_Setup`** (Password: **`griyapersada`**).
-   * Halaman login portal WiFiManager akan terbuka secara otomatis di browser HP Anda.
-   * Pilih SSID WiFi lokal Anda, masukkan password, lalu klik **Save**.
-   * ESP32 akan restart dan mendapatkan alamat IP lokal. Buka IP tersebut di browser untuk mengakses dashboard lokal (Port 80).
-   * **Reset WiFiManager**: Sentuh dan tahan **GPIO4** (Touch Pin) selama **10 detik** untuk menghapus kredensial WiFi dan masuk kembali ke mode setup hotspot.
-
-6. **Setup Koneksi Ethernet — WT32main**:
-   * WT32-ETH01 menggunakan koneksi **Ethernet LAN8720** sebagai koneksi utama. Cukup sambungkan kabel RJ45 ke router/switch.
-   * Saat kabel terhubung dan mendapat IP, board akan otomatis mematikan WiFi untuk hemat daya.
-   * Jika kabel Ethernet **terputus**, board otomatis mengaktifkan WiFi AP dengan nama **`WT32_Gate_{client_id}`** (Password: `griyapersada`) sebagai mode debug darurat.
-   * Akses dashboard lokal melalui IP Ethernet di browser (Port 80).
-
----
-
-## 4. Referensi Firmware v3.9 — ESP32main & WT32main
-
-### A. Perbandingan Fitur & Hardware
-
-| Fitur | **ESP32main** (38-Pin Dev Board) | **WT32main** (WT32-ETH01) |
+| Signal | ESP32main | WT32main |
 | :--- | :--- | :--- |
-| **Koneksi Utama** | WiFi (via WiFiManager) | Ethernet LAN8720 |
-| **Koneksi Fallback** | Hotspot `Wanara_Gate_Setup` | WiFi AP `WT32_Gate_{client_id}` (saat Ethernet putus) |
-| **Relay 1 (Gate In)** | GPIO 2 (Active-LOW) | GPIO 2 (Active-LOW) |
-| **Relay 2 (Alarm/Aux)** | GPIO 27 (Active-LOW) | GPIO 5 (Active-LOW) |
-| **Durasi Relay** | 200 ms (pulse) | 200 ms (pulse) |
-| **RFID MFRC522** | SS:5, RST:22, SCK:18, MISO:19, MOSI:23 | SS:12, RST:4, SCK:14, MISO:35, MOSI:15 |
-| **Barcode UART2** | RX:16, TX:17, Baud:9600 | RX:39, TX:32, Baud:9600 |
-| **LED RFID** | GPIO 26 (nyala 200ms saat scan) | — |
-| **Buzzer Eksternal** | — | GPIO 33 (non-blocking melody) |
-| **Reset WiFi** | Touch GPIO4 (tahan 10 detik) | — |
-| **WDT Timeout** | 5 detik | 5 detik |
-| **OTA Dashboard** | `/cek_update` → streaming log | `/api/git_update` → JSON response |
+| Relay 1 (gate) | GPIO 2 | GPIO 2 |
+| Relay 2 (alarm or auxiliary) | GPIO 27 | GPIO 5 |
+| RFID SS (SDA) | GPIO 5 | GPIO 12 |
+| RFID RST | GPIO 22 | GPIO 4 |
+| RFID SCK | GPIO 18 | GPIO 14 |
+| RFID MISO | GPIO 19 | GPIO 35 |
+| RFID MOSI | GPIO 23 | GPIO 15 |
+| Barcode RX (from scanner TX) | GPIO 16 | GPIO 39 |
+| Barcode TX (to scanner RX) | GPIO 17 | GPIO 32 |
+| RFID LED | GPIO 26 | - |
+| Buzzer | - | GPIO 33 |
+| WiFi reset touch pad | GPIO 4 | - |
 
-### B. Konfigurasi Pin Hardware Detail
+On the WT32-ETH01 the LAN8720 Ethernet chip uses GPIO 23 (MDC), GPIO 18 (MDIO), GPIO 16 (power) and GPIO 0 (clock).
 
-**ESP32main:**
-```cpp
-#define RELAY1_PIN    2     // Gate In / Built-in LED
-#define RELAY2_PIN    27    // Gate Out / Alarm
-#define RFID_LED_PIN  26    // Indikator LED scan RFID
-#define TOUCH_PIN     4     // Reset WiFiManager (tahan 10 dtk)
-#define SS_PIN        5     // SPI SS RFID
-#define RST_PIN       22    // RFID RST
-#define BARCODE_RX    16    // UART2 Barcode Scanner
-#define BARCODE_TX    17
+## Build and flash
+
+You need [PlatformIO](https://platformio.org/), either the VS Code extension or the command line tool.
+
+```bash
+git clone https://github.com/cloudrisenx/wanaraseta_gate.git esp32-turnstile-controller
+cd esp32-turnstile-controller/wanaraseta_gate
+cp include/secrets.example.h include/secrets.h
 ```
 
-**WT32main:**
-```cpp
-#define RELAY1_PIN    2     // Gate In
-#define RELAY2_PIN    5     // Gate Out / Alarm
-#define BUZZER_PIN    33    // Buzzer Eksternal
-#define SS_PIN        12    // SPI SS RFID
-#define RST_PIN       4     // RFID RST
-#define BARCODE_RX    39    // UART2 Barcode Scanner (input-only pin)
-#define BARCODE_TX    32
-// Ethernet LAN8720: MDC:23, MDIO:18, PHY_ADDR:1, PWR:16
+1. Edit `include/secrets.h`.
+2. In `platformio.ini`, enable one `src_dir` line. The default is `ESP32main`.
+3. Build and flash:
+
+```bash
+pio run
+pio run --target upload
+pio device monitor
 ```
 
-### C. Tipe Device & Scanner (Dikonfigurasi via Web Dashboard)
+Every build also copies the result to `<src_dir>/firmware.bin`, which is the file that OTA publishes. Do not commit that file unless you are making a release.
 
-Device ini mendukung dua mode operasi yang dapat diganti dari dashboard lokal (Port 80):
+## Configuration
 
-| Setting | Nilai | Keterangan |
+### First-boot defaults
+
+`include/secrets.h` is ignored by Git.
+
+| Define | Meaning |
+| :--- | :--- |
+| `DEFAULT_AP_PASSWORD` | Password of the setup portal and the fallback access point, 8 to 63 characters |
+| `DEFAULT_MQTT_PASS` | MQTT password until one is saved in the dashboard |
+| `DEFAULT_RFID_MASTER` | Master card UID in upper-case hex. Empty means no master card |
+
+### Network
+
+**ESP32main:** when no known WiFi network is available, the board opens the access point `Wanara_Gate_Setup`. Connect to it and choose a network. Touch GPIO 4 for 10 seconds to erase the saved network.
+
+**WT32main:** connect an Ethernet cable; the address comes from DHCP. While Ethernet is down, the board opens the access point `WT32_Gate_<client id>`. After 2 minutes without Ethernet the watchdog restarts the board.
+
+### Dashboard
+
+Open the device's IP address in a browser (port 80). The settings are stored in flash and applied after a restart:
+
+- MQTT broker address, port, user, password and client ID
+- Device type, `gate` or `kasir` (cashier), which sets the first part of the MQTT topics
+- Master card UID
+- Firmware folder used for OTA
+- Buzzer tones (WT32main only, applied without a restart)
+
+![ESP32main web dashboard with connection status, relay buttons, firmware update and MQTT settings](docs/screenshots/dashboard.png)
+
+*The ESP32main dashboard, rendered from the page in the firmware source with sample values. It was not captured from a device.*
+
+If the client ID is empty or still the default, the last three bytes of the MAC address are added to it, for example `gate_esp32_01_A1B2C3`.
+
+## MQTT
+
+The firmware uses plain MQTT, by default on port 1883. It has been used with EMQX.
+
+| Topic | Direction | Purpose |
 | :--- | :--- | :--- |
-| **Tipe Device** | `gate` | Gerbang — trigger Relay 1 saat akses valid |
-| **Tipe Device** | `kasir` | Kasir — tidak ada trigger relay fisik |
-| **Tipe Scanner** | `rfid` | Baca dari sensor MFRC522 |
-| **Tipe Scanner** | `qr` | Baca dari Barcode Scanner UART2 |
+| `<device type>/<client id>/scan/in` | Device to server | Card or barcode scan |
+| `<device type>/<client id>/result` | Server to device | Decision for a scan |
+| `<device type>/<client id>/command` | Server to device | Remote command |
 
-### D. Format MQTT Topic Dinamis
-
-Topic MQTT dibentuk otomatis dari konfigurasi **Tipe Device** dan **Client ID**:
-
-```
-📤 Publish  : {device_type}/{mqtt_client_id}/scan/in
-📥 Subscribe: {device_type}/{mqtt_client_id}/result
-              {device_type}/{mqtt_client_id}/command
-```
-
-**Contoh** (device_type=`gate`, client_id=`gate_esp32_01`):
-```
-📤 gate/gate_esp32_01/scan/in
-📥 gate/gate_esp32_01/result
-📥 gate/gate_esp32_01/command
-```
-
-### E. Perintah Remote via MQTT Command Topic
-
-Server backend dapat mengirim perintah langsung ke perangkat melalui topic `/command`:
+Scan payloads:
 
 ```json
-{ "command": "open_gate" }    // Trigger Relay 1 (Gerbang Utama)
-{ "command": "open_gate_2" }  // Trigger Relay 2 (Alarm/Aux)
-{ "command": "reboot" }       // Restart board dari jarak jauh
+{"rfid": "A1B2C3D4", "device_id": "gate_esp32_01_A1B2C3"}
 ```
 
-### F. Buzzer Nada WT32main
+```json
+{"barcode": "1234567890", "device_id": "gate_esp32_01_A1B2C3"}
+```
 
-WT32main memiliki sistem buzzer non-blocking dengan 3 pilihan nada yang dapat diatur dari dashboard tanpa restart:
+Result payload:
 
-| Mode | Pilihan Nada |
+```json
+{"status": "valid", "message": "Welcome", "ticket_type": "kids"}
+```
+
+`status` is `valid` or `invalid`. Any other value is ignored. `message` is written to the serial log. `ticket_type` is optional; `kids` pulses relay 1 again 10 seconds after the first pulse.
+
+Command payload:
+
+```json
+{"command": "open_gate"}
+```
+
+| Command | Effect |
 | :--- | :--- |
-| **Akses Diterima (Allow)** | `0` Happy Chime (C-E-G naik) · `1` Beep Tunggal Tinggi · `2` Beep Ganda Cepat |
-| **Akses Ditolak (Deny)** | `0` Sad Tone (beep panjang rendah) · `1` Beep Rendah Ganda · `2` Alarm Cepat Berulang |
+| `open_gate` | Pulse relay 1 |
+| `open_gate_2` | Pulse relay 2 |
+| `reboot` | Restart the board |
 
----
+Do not publish results or commands as retained messages. The broker would deliver them again on every reconnect and open the gate.
 
-## 5. Format Pengujian Mandiri & Troubleshooting
+## Firmware updates
 
-### A. Simulasi Scan Kartu via MQTTX (Tanpa Hardware)
-Jika Anda belum merakit perangkat keras ESP32 namun ingin menguji fungsionalitas visual pop-up Kiosk Next.js:
-1. Hubungkan MQTTX Client ke broker EMQX Anda di port WebSockets (`ws://localhost:8083/mqtt`).
-2. Gunakan kredensial: Username: `kiosk_nextjs` | Password: `sandi_next`.
-3. Lakukan publish JSON ke topik Kios yang Anda daftarkan (misalnya `gate/lobby/result`):
-   * **Payload Akses Diterima (Valid):**
-     ```json
-     {
-       "status": "valid",
-       "name": "Budi Santoso",
-       "message": "Saldo terpotong: Rp 5.000"
-     }
-     ```
-   * **Payload Akses Ditolak (Invalid):**
-     ```json
-     {
-       "status": "invalid",
-       "name": "Kartu Tidak Dikenal",
-       "message": "Saldo tidak cukup atau kartu diblokir"
-     }
-     ```
+The dashboard compares the version in the firmware with `version.txt` in the selected folder on GitHub:
 
-### B. Masalah Umum & Solusi
-* **Notifikasi "Offline (Tidak Aman)" di Pojok Kios**:
-  Pastikan EMQX broker Anda aktif dan port WebSockets `8083` tidak terblokir oleh firewall Windows. Browser **tidak bisa** terhubung ke port TCP biasa (`1883`).
-* **Database SQLAlchemy / PostgreSQL Static Type Error**:
-  Saat pertama kali menjalankan `run.py`, jika database PostgreSQL tidak dapat dihubungkan, pastikan konfigurasi host, port, username, dan password di `DATABASE_URL` sudah benar dan service PostgreSQL Windows/Linux sudah berstatus *Running*.
-* **OTA Update Gagal pada ESP32**:
-  Pastikan repositori GitHub Anda berstatus publik agar file raw URL (`https://raw.githubusercontent.com/...`) dapat diakses secara bebas oleh klien HTTPClientSecure ESP32 tanpa proses autentikasi akun GitHub.
+```text
+https://raw.githubusercontent.com/cloudrisenx/wanaraseta_gate/main/wanaraseta_gate/<folder>/version.txt
+https://raw.githubusercontent.com/cloudrisenx/wanaraseta_gate/main/wanaraseta_gate/<folder>/firmware.bin
+```
+
+If the two versions differ, in either direction, the device installs `firmware.bin`. ESP32main and WT32main check only when someone starts the check from the dashboard. A `.bin` file can also be uploaded there.
+
+The folder setting must match the board. The device does not check this before installing.
+
+To publish a release:
+
+1. Change `APP_VERSION` in `main.cpp`.
+2. Build with your release `secrets.h`. Devices that use a first-boot default get the value from this build.
+3. Write the same version to `version.txt`.
+4. Commit `main.cpp`, `firmware.bin` and `version.txt` together.
+
+A fork must change `GITHUB_USER` and `GITHUB_REPO` in each `main.cpp`, or its devices will install the firmware from this repository.
+
+## Known limits
+
+- Scans made while the broker is unreachable are lost. Only the master card works offline.
+- A result is not matched to a scan. Any `valid` message on the result topic opens the gate.
+- The `kasir` device type changes only the topics. A `valid` result still pulses relay 1.
+- On ESP32main, scanning starts only after WiFi connects or the setup portal times out.
+- `WT32_test` cannot update from GitHub because it looks for files that do not exist.
+- There are no automated tests. CI only checks that every firmware compiles.
+
+## Security and safety
+
+- **The dashboard has no login.** Anyone who can reach port 80 can open the gate, read the MQTT password, change the settings and install firmware. Keep the device on a separate, trusted network and never expose it to the internet.
+- MQTT traffic is not encrypted. Give each device its own broker account and restrict it to its own topics.
+- OTA uses HTTPS but does not verify the server certificate, and firmware is not signed.
+- Values from `secrets.h` can be read from `firmware.bin`. Do not reuse those passwords, and set the real values for each device in the dashboard.
+- Card UIDs can be copied. Treat the master card as a convenience, not as strong authentication.
+- The relay pins are configured at the end of startup. Check how your relay module and gate behave during power-up and reset before use.
+- This firmware is not a certified safety device. The turnstile needs its own emergency release that works without the controller, the network or power.
+
+## POS and admin system
+
+A point-of-sale system that works with this controller exists, but it is not part of this repository. The separate admin panel covers members, guests, top-ups and scan logs.
+
+For information, contact RisenX at <https://risenx.my.id> or on Instagram at <https://www.instagram.com/risenx__/>.
+
+## License
+
+No license has been chosen yet.

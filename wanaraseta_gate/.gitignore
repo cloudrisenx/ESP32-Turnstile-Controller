@@ -1,9 +1,6 @@
-# Folder build PlatformIO (Sangat penting untuk diabaikan!)
 .pio/
-
-# Konfigurasi editor lokal
 .vscode/
+include/secrets.h
 
-# File binary dan cache lainnya
 *.elf
 .DS_Store

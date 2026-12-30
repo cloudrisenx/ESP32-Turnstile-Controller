@@ -15,6 +15,7 @@
 #include <WiFiClientSecure.h>
 #include <esp_task_wdt.h> // Untuk Task Watchdog Timer
 #include <time.h>         // Untuk timestamp
+#include "secrets.h"      // See include/secrets.example.h
 
 // ========================================================================
 // 1. ZONA KONFIGURASI UTAMA
@@ -22,7 +23,7 @@
 
 #define APP_VERSION "3.12"             // Versi Firmware
 #define GITHUB_USER "cloudrisenx"     // Username GitHub
-#define GITHUB_REPO "wanaraseta_gate" // Nama Repository
+#define GITHUB_REPO "wanaraseta_gate" // Do not change: installed devices use it in their OTA URL
 
 #define RELAY1_PIN 2     // Relay 1 (Gate In) / Built-in LED
 #define RELAY2_PIN 5     // Relay 2 (Gate Out / Alarm)
@@ -33,7 +34,6 @@
 #define RELAY_DEACTIVE HIGH
 
 #define BUZZER_PIN 33                  // Pin Buzzer Eksternal
-#define DEFAULT_AP_PASS "griyapersada" // Password Hotspot Debug
 
 // Konfigurasi Watchdog Timer
 #define WDT_TIMEOUT_SECONDS 5 // Timeout WDT 5 detik
@@ -80,7 +80,7 @@ PubSubClient mqttClient(espClient);
 String mqtt_server = "127.0.0.1";
 int mqtt_port = 1883;
 String mqtt_user = "wt32";
-String mqtt_pass = "11223344";
+String mqtt_pass = DEFAULT_MQTT_PASS;
 String mqtt_client_id = "gate_wt32_01";
 
 // Tipe Device (Tersimpan di NVS)
@@ -96,7 +96,7 @@ unsigned long restartTime = 0;
 String rfidStatus = "Mencari Sensor...";
 String lastRfidScan = "";
 String lastBarcodeScan = "";
-String rfid_master = "A166C820";
+String rfid_master = DEFAULT_RFID_MASTER;
 int tone_allow = 0;
 int tone_deny = 0;
 String lastScannedUid      = "";
@@ -290,7 +290,7 @@ void WiFiEvent(WiFiEvent_t event) {
     WiFi.mode(WIFI_AP);
     {
       String apName = "WT32_Gate_" + mqtt_client_id;
-      WiFi.softAP(apName.c_str(), DEFAULT_AP_PASS);
+      WiFi.softAP(apName.c_str(), DEFAULT_AP_PASSWORD);
       Serial.println(
           "[KONEKSI] Ethernet Terputus! Mengaktifkan WiFi AP Debug: " + apName);
       Serial.print("[KONEKSI] IP AP: ");
@@ -465,7 +465,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Wanara Seta - Gate Portal</title>
+  <title>ESP32 Turnstile Controller</title>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
   <style>
     :root {
@@ -839,7 +839,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   <div class="app-container">
     <header>
       <div class="brand">
-        <h1>🏢 Wanara Seta Gate Portal</h1>
+        <h1>ESP32 Turnstile Controller</h1>
         <p>Sistem Gate Controller WT32-ETH01</p>
       </div>
       <div class="badge-group">
@@ -1048,7 +1048,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <form id="form-master">
             <div class="form-group">
               <label>UID Kartu Master</label>
-              <input type="text" name="rfid_master" class="form-control" placeholder="A166C820" value="{{RFID_MASTER}}" required>
+              <input type="text" name="rfid_master" class="form-control" placeholder="04A1B2C3" value="{{RFID_MASTER}}" required>
             </div>
             <button type="submit" class="btn">Simpan Master & Restart</button>
           </form>
@@ -1724,7 +1724,7 @@ void handleDoUpdate() {
   <head>
     <meta charset='UTF-8'>
     <meta name='viewport' content='width=device-width, initial-scale=1'>
-    <title>OTA - Wanara Seta</title>
+    <title>OTA - ESP32 Turnstile Controller</title>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600&family=JetBrains+Mono&display=swap" rel="stylesheet">
     <style>
       body { background: #0b0c10; color: #f3f4f6; font-family: 'Outfit', sans-serif; text-align: center; padding: 40px 20px; margin: 0; }
@@ -1797,6 +1797,10 @@ void handleManualUpload() {
     if (hasError) {
       restoreAfterOTA();
     }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    // Without this the watchdog stays off and every later upload fails
+    Update.abort();
+    restoreAfterOTA();
   }
 }
 
@@ -1924,7 +1928,7 @@ void reconnectMQTT() {
   pingClient.stop(); // Port terbuka! Tutup ping socket
 
   // Set timeout (3 detik) pada client agar reconnect tidak memblokir WDT
-  espClient.setTimeout(3000);
+  espClient.setTimeout(3); // seconds in Arduino-ESP32 2.x
 
   // Beri makan WDT sebelum proses koneksi yang memakan waktu (blocking)
   esp_task_wdt_reset();
@@ -2067,7 +2071,7 @@ void setup() {
   // (WiFiEvent) akan menonaktifkannya otomatis.
   WiFi.mode(WIFI_AP);
   String apName = "WT32_Gate_" + mqtt_client_id;
-  WiFi.softAP(apName.c_str(), DEFAULT_AP_PASS);
+  WiFi.softAP(apName.c_str(), DEFAULT_AP_PASSWORD);
   Serial.println("[KONEKSI] Mengaktifkan Hotspot Debug saat boot: " + apName);
   Serial.print("[KONEKSI] IP AP: ");
   Serial.println(WiFi.softAPIP());
@@ -2178,7 +2182,11 @@ void loop() {
         lastBarcodeScan    = barcodeData;
 
         if (eth_connected && mqttClient.connected()) {
-          String payload = "{\"barcode\":\"" + barcodeData + "\", \"device_id\":\"" + mqtt_client_id + "\"}";
+          JsonDocument scan;
+          scan["barcode"] = barcodeData;
+          scan["device_id"] = mqtt_client_id;
+          String payload;
+          serializeJson(scan, payload);
           String pubTopic = device_type + "/" + mqtt_client_id + "/scan/in";
           if (mqttClient.publish(pubTopic.c_str(), payload.c_str())) {
             Serial.println("[MQTT] Barcode sukses terkirim.");
@@ -2272,8 +2280,11 @@ void loop() {
         } else {
           // Kirim data scan ke MQTT Broker
           if (eth_connected && mqttClient.connected()) {
-            String payload = "{\"rfid\":\"" + rfidUid + "\", \"device_id\":\"" +
-                             mqtt_client_id + "\"}";
+            JsonDocument scan;
+            scan["rfid"] = rfidUid;
+            scan["device_id"] = mqtt_client_id;
+            String payload;
+            serializeJson(scan, payload);
             String pubTopic = device_type + "/" + mqtt_client_id + "/scan/in";
             if (mqttClient.publish(pubTopic.c_str(), payload.c_str())) {
               Serial.println("[MQTT] Data scan terkirim ke EMQX.");
